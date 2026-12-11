@@ -337,10 +337,6 @@ input,select,textarea{font-family:'Jost',sans-serif}
     </div>
     <button class="btn btn-primary btn-block" id="login-btn" onclick="doLogin()">Se connecter</button>
     <div class="login-error" id="login-error"></div>
-    <div class="login-hint">
-      💡 Première connexion : le mot de passe par défaut est indiqué dans le fichier
-      <b>GS-Admin.txt</b>. Pensez à le changer dans l'onglet « Réglages ».
-    </div>
   </div>
 </div>
 
@@ -466,7 +462,7 @@ input,select,textarea{font-family:'Jost',sans-serif}
       </div>
       <div class="settings-card">
         <h3>🔑 Changer le mot de passe</h3>
-        <p class="desc">Utilisez un mot de passe d'au moins 8 caractères pour protéger votre espace admin.</p>
+        <p class="desc">Utilisez une phrase d'au moins 10 caractères. La session se ferme quand vous quittez l'onglet.</p>
         <div class="form-group"><label>Mot de passe actuel</label><input type="password" id="pw-old"></div>
         <div class="form-group"><label>Nouveau mot de passe</label><input type="password" id="pw-new"></div>
         <div class="form-group"><label>Confirmer le nouveau mot de passe</label><input type="password" id="pw-confirm"></div>
@@ -769,7 +765,7 @@ input,select,textarea{font-family:'Jost',sans-serif}
 // ══════════════════════════════════════════════════════════════
 const GAS_URL = "https://script.google.com/macros/s/AKfycbzC2zM9G4rgXWK5YyFpIw4b6xQDciw_FbMvZ3Sq_oefyeXOGTHBIh-xzUW-f4bc4NLw/exec";
 
-let TOKEN = localStorage.getItem('dg_admin_token') || '';
+let TOKEN = sessionStorage.getItem('dg_admin_token') || '';
 let PRODUCTS = [];
 let FABRICS = [];
 let ORDERS = [];
@@ -799,6 +795,7 @@ async function api(action, data = {}) {
 function sessionExpired(msg) {
   if (!TOKEN && !document.getElementById('login-screen').classList.contains('hidden')) return;
   TOKEN = '';
+  sessionStorage.removeItem('dg_admin_token');
   localStorage.removeItem('dg_admin_token');
   document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active'));
   document.getElementById('app').classList.add('hidden');
@@ -875,7 +872,7 @@ async function doLogin() {
     const r = await api('adminLogin', { password: pwd });
     if (r.success && r.token) {
       TOKEN = r.token;
-      localStorage.setItem('dg_admin_token', r.token);
+      sessionStorage.setItem('dg_admin_token', r.token);
       enterApp();
     } else {
       err.textContent = r.error || 'Mot de passe incorrect.';
@@ -889,6 +886,7 @@ async function doLogin() {
 function doLogout() {
   if (TOKEN) api('adminLogout').catch(() => {});
   TOKEN = '';
+  sessionStorage.removeItem('dg_admin_token');
   localStorage.removeItem('dg_admin_token');
   location.reload();
 }
@@ -939,7 +937,7 @@ async function refreshAll() {
 
 function renderStats() {
   const actifs = PRODUCTS.filter(p => p.active).length;
-  const aTraiter = ORDERS.filter(o => { const st = String(o.statut || '').trim().toLowerCase(); return st === 'a traiter' || st === 'traiter'; }).length;
+  const aTraiter = ORDERS.filter(o => String(o.statut || '').trim().toLowerCase() === 'a traiter').length;
   document.getElementById('st-produits').textContent = actifs;
   document.getElementById('st-tissus').textContent = FABRICS.filter(f => f.active).length;
   document.getElementById('st-commandes').textContent = ORDERS.length;
@@ -1906,7 +1904,7 @@ async function changePassword() {
   const confirm = document.getElementById('pw-confirm').value;
   if (!oldPwd || !newPwd) { toast('Remplissez tous les champs.', 'err'); return; }
   if (newPwd !== confirm) { toast('Les mots de passe ne correspondent pas.', 'err'); return; }
-  if (newPwd.length < 8) { toast('Minimum 8 caractères.', 'err'); return; }
+  if (newPwd.length < 10) { toast('Minimum 10 caractères.', 'err'); return; }
   try {
     const r = await api('adminChangePassword', { oldPassword: oldPwd, newPassword: newPwd });
     if (r.success) {
@@ -2087,6 +2085,7 @@ function esc(s) {
 // ══════════ INIT ══════════
 document.addEventListener('DOMContentLoaded', () => {
   initCropStage();
+  localStorage.removeItem('dg_admin_token');
   if (TOKEN) enterApp();
   else document.getElementById('login-screen').classList.remove('hidden');
 });
