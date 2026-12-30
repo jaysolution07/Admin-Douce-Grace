@@ -165,7 +165,8 @@ input,select,textarea{font-family:'Jost',sans-serif}
 .detail-line{font-size:13px;margin-bottom:6px;color:var(--text)}
 .detail-line b{color:var(--navy)}
 .articles-pre{white-space:pre-wrap;font-size:13px;line-height:1.7;color:var(--text);font-family:'Jost',sans-serif}
-.order-save-row{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+.order-save-row{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;flex-wrap:wrap}
+.order-save-row .btn{white-space:normal;text-align:center}
 
 /* ══ MODALS ══ */
 .modal-overlay{
@@ -304,6 +305,8 @@ input,select,textarea{font-family:'Jost',sans-serif}
   .order-meta{flex:1 1 100%;order:3}
   .order-total{order:2}
   .detail-grid{grid-template-columns:1fr}
+  .order-save-row{flex-direction:column;align-items:stretch}
+  .order-save-row .btn{width:100%;padding:13px 12px;letter-spacing:1px}
   .settings-card{padding:20px 16px}
   #toast{left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));text-align:center;border-radius:14px}
   .login-card{padding:36px 24px;border-radius:20px}
@@ -640,6 +643,7 @@ input,select,textarea{font-family:'Jost',sans-serif}
         <div class="detail-line" id="om-email"></div>
         <div class="detail-line" id="om-address"></div>
         <div class="detail-line" id="om-payment"></div>
+        <div class="detail-line" id="om-tracking"></div>
         <div class="detail-line" id="om-date"></div>
       </div>
       <div class="detail-box">
@@ -679,6 +683,7 @@ input,select,textarea{font-family:'Jost',sans-serif}
     </div>
     <div class="order-save-row">
       <button class="btn btn-soft" onclick="resendBordereau()" id="om-bordereau-btn">📦 Renvoyer le bordereau</button>
+      <button class="btn btn-soft hidden" onclick="redownloadLabel()" id="om-redownload-btn">📥 Retélécharger l'étiquette</button>
       <button class="btn btn-soft" onclick="openLabelModal()" id="om-label-btn">🏷️ Étiquette Mondial Relay</button>
       <button class="btn btn-soft" onclick="closeOrderModal()">Fermer</button>
       <button class="btn btn-primary" onclick="saveOrderChanges()">💾 Enregistrer</button>
@@ -1592,6 +1597,9 @@ function openOrderModal(id) {
     ? '💳 Payée en ligne' + (o.stripeId ? ' (' + String(o.stripeId).slice(0, 12) + '…)' : '')
     : (o.statutPaiement ? '💳 ' + o.statutPaiement : '');
   document.getElementById('om-date').textContent = '🕐 Reçue le ' + fmtDate(o.date);
+  const trackingEl = document.getElementById('om-tracking');
+  if (trackingEl) trackingEl.textContent = o.tracking ? '🏷️ Suivi : ' + o.tracking : '';
+  refreshLabelButtons(o);
   document.getElementById('om-articles').textContent = o.articles || '—';
   document.getElementById('om-total').textContent = 'Total : ' + (o.total !== undefined && o.total !== '' ? Number(o.total).toFixed(2) + ' €' : '—');
   const promo = (o.promoCode ? '🎁 Code : ' + o.promoCode + (o.promoReduction ? ' (−' + o.promoReduction + '%)' : '') : '');
@@ -1640,6 +1648,62 @@ let lbOrderId = null, lbTimer = null, lbPreview = null;
 function findOrderForLabel() {
   const ref = document.getElementById('om-ref').textContent.replace('Commande ', '').trim();
   return ORDERS.find(x => String(x.id) === String(ref));
+}
+
+function orderHasPaidLabel(o) {
+  return !!(o && (String(o.labelUrl || '').trim() || String(o.tracking || '').trim()));
+}
+
+function refreshLabelButtons(o) {
+  const btn = document.getElementById('om-redownload-btn');
+  if (!btn) return;
+  btn.classList.toggle('hidden', !orderHasPaidLabel(o));
+}
+
+function labelDownloadUrl(url) {
+  const s = String(url || '').trim();
+  const m = s.match(/\/d\/([a-zA-Z0-9_-]+)/) || s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  return m ? ('https://drive.google.com/uc?export=download&id=' + m[1]) : s;
+}
+
+async function redownloadLabel() {
+  const btn = document.getElementById('om-redownload-btn');
+  const o = findOrderForLabel();
+  if (!btn || !o) return;
+  const label = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '⏳ Ouverture…';
+  try {
+    const res = await api('adminGetLabel', { token: TOKEN, orderId: o.id });
+    const url = (res && res.labelUrl) || o.labelUrl;
+    if (res && res.success && url) {
+      o.labelUrl = url;
+      if (res.tracking) o.tracking = res.tracking;
+      window.open(labelDownloadUrl(url), '_blank');
+      btn.innerHTML = '✅ Étiquette ouverte';
+      setTimeout(() => { btn.innerHTML = label; btn.disabled = false; }, 2500);
+      return;
+    }
+    if (o.labelUrl) {
+      window.open(labelDownloadUrl(o.labelUrl), '_blank');
+      btn.innerHTML = label;
+      btn.disabled = false;
+      return;
+    }
+    btn.innerHTML = label;
+    btn.disabled = false;
+    toast((res && res.error) ? res.error : 'Étiquette introuvable', 'err');
+  } catch (e) {
+    if (o.labelUrl) {
+      window.open(labelDownloadUrl(o.labelUrl), '_blank');
+      btn.innerHTML = label;
+      btn.disabled = false;
+      return;
+    }
+    btn.innerHTML = label;
+    btn.disabled = false;
+    toast('Impossible de retrouver l\'étiquette', 'err');
+  }
 }
 
 const lbPrixTxt = (v, cur) => Number(v).toFixed(2).replace('.', ',') + ' ' + ((cur || 'EUR') === 'EUR' ? '€' : esc(cur));
@@ -1765,9 +1829,14 @@ async function createLabel(weight) {
     const res = await api('adminCreateLabel', { token: TOKEN, orderId: o.id, weight: String(weight || '0.5') });
     if (res && res.success) {
       closeLabelModal();
+      o.tracking = res.tracking || o.tracking || '';
+      o.labelUrl = res.labelUrl || o.labelUrl || '';
+      const trackingEl = document.getElementById('om-tracking');
+      if (trackingEl) trackingEl.textContent = o.tracking ? '🏷️ Suivi : ' + o.tracking : '';
+      refreshLabelButtons(o);
       btn.innerHTML = '✅ Étiquette créée !';
       toast('Étiquette créée 🏷️' + (res.tracking ? ' Suivi : ' + res.tracking : ''), 'ok');
-      if (res.labelUrl) window.open(res.labelUrl, '_blank');
+      if (res.labelUrl) window.open(labelDownloadUrl(res.labelUrl), '_blank');
       setTimeout(() => { btn.innerHTML = label; btn.disabled = false; }, 4000);
       return true;
     }
